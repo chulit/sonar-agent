@@ -1,3 +1,10 @@
+## [1.11.1](https://github.com/chulit/sonar-agent/compare/v1.11.0...v1.11.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **dispatcher:** attach file and inject prompt via Antigravity commands ([724eff5](https://github.com/chulit/sonar-agent/commit/724eff538adfd0131c422cd9708864cfbf543a6d))
+
 # [1.11.0](https://github.com/chulit/sonar-agent/compare/v1.10.2...v1.11.0) (2026-10-11)
 
 
