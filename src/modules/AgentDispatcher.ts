@@ -140,8 +140,7 @@ export class AgentDispatcher {
       options?.sendToAgentPanelFn ??
       ((opts) => {
         const ext = (vscode as unknown as Record<string, unknown>).antigravityExtensibility as
-          | { sendToAgentPanel?: (opts: SendToAgentPanelOptions) => Thenable<unknown> }
-          | undefined;
+          { sendToAgentPanel?: (opts: SendToAgentPanelOptions) => Thenable<unknown> } | undefined;
         if (ext && typeof ext.sendToAgentPanel === 'function') {
           return ext.sendToAgentPanel(opts);
         }
