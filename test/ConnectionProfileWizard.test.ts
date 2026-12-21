@@ -521,5 +521,123 @@ describe('ConnectionProfileWizard', () => {
       await wizard.promptCreateProfile();
       expect(showQuickPickFn).toHaveBeenCalled();
     });
+
+    it('covers profile management cancel/error paths, empty profiles, and verify failure', async () => {
+      // Cancel at each step of promptProfileInputs
+      const cancelWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showInputBoxFn: vi.fn().mockResolvedValueOnce('Name').mockResolvedValueOnce(undefined),
+        showErrorMessageFn: vi.fn(),
+        showInformationMessageFn: vi.fn(),
+        showWarningMessageFn: vi.fn(),
+      });
+      await cancelWizard.promptCreateProfile();
+
+      const cancelWizard2 = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showInputBoxFn: vi
+          .fn()
+          .mockResolvedValueOnce('Name')
+          .mockResolvedValueOnce('http://localhost:9000')
+          .mockResolvedValueOnce(undefined),
+      });
+      await cancelWizard2.promptCreateProfile();
+
+      const cancelWizard3 = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showInputBoxFn: vi
+          .fn()
+          .mockResolvedValueOnce('Name')
+          .mockResolvedValueOnce('http://localhost:9000')
+          .mockResolvedValueOnce('tok')
+          .mockResolvedValueOnce(undefined),
+      });
+      await cancelWizard3.promptCreateProfile();
+
+      // Empty profiles list in pickProfile
+      mockProjectDetector.listProfiles = vi.fn().mockResolvedValue([]);
+      const infoSpy = vi.fn();
+      const emptyWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showInformationMessageFn: infoSpy,
+      });
+      expect(await emptyWizard.pickProfile('Pick')).toBeUndefined();
+      expect(infoSpy).toHaveBeenCalledWith('No connection profiles yet. Create one first.');
+
+      // manageProfiles -> switchProfile failure, rename cancel, delete cancel, verify missing/fail
+      mockProjectDetector.listProfiles = vi
+        .fn()
+        .mockResolvedValue([
+          { id: 'p1', name: 'Prod', serverUrl: 'http://sonar', projectKey: 'k1' },
+        ]);
+      mockProjectDetector.activateProfile = vi.fn().mockRejectedValue(new Error('not found'));
+      const errSpy = vi.fn();
+      const switchErrWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showQuickPickFn: vi
+          .fn()
+          .mockResolvedValueOnce({ action: 'switchProfile' })
+          .mockResolvedValueOnce({ description: 'p1' }),
+        showErrorMessageFn: errSpy,
+      });
+      await switchErrWizard.promptManageProfiles();
+      expect(errSpy).toHaveBeenCalledWith('not found');
+
+      // renameProfile cancelled at inputBox
+      const renameCancelWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showQuickPickFn: vi
+          .fn()
+          .mockResolvedValueOnce({ action: 'renameProfile' })
+          .mockResolvedValueOnce({ description: 'p1' }),
+        showInputBoxFn: vi.fn().mockImplementation(async (opts: any) => {
+          expect(opts.validateInput('   ')).toBe('Profile name is required');
+          expect(opts.validateInput('Valid')).toBeNull();
+          return undefined;
+        }),
+      });
+      await renameCancelWizard.promptManageProfiles();
+
+      // deleteProfile cancelled
+      const deleteCancelWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showQuickPickFn: vi
+          .fn()
+          .mockResolvedValueOnce({ action: 'deleteProfile' })
+          .mockResolvedValueOnce({ description: 'p1' }),
+        showWarningMessageFn: vi.fn().mockResolvedValue(undefined),
+      });
+      await deleteCancelWizard.promptManageProfiles();
+
+      // verifyConnection with missing token & with failed verification
+      mockProjectDetector.getConfig = vi.fn().mockResolvedValue({ serverUrl: '', projectKey: '' });
+      mockProjectDetector.getToken = vi.fn().mockResolvedValue(undefined);
+      const warnSpy = vi.fn();
+      const verifyMissingWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showQuickPickFn: vi.fn().mockResolvedValueOnce({ action: 'verifyConnection' }),
+        showWarningMessageFn: warnSpy,
+      });
+      await verifyMissingWizard.promptManageProfiles();
+      expect(warnSpy).toHaveBeenCalledWith('No active connection profile to verify.');
+
+      mockProjectDetector.getConfig = vi
+        .fn()
+        .mockResolvedValue({ serverUrl: 'http://sonar', projectKey: 'k1' });
+      mockProjectDetector.getToken = vi.fn().mockResolvedValue('bad');
+      const verifyFailErr = vi.fn();
+      const verifyFailWizard = new ConnectionProfileWizard({
+        projectDetector: mockProjectDetector as unknown as ProjectDetector,
+        showQuickPickFn: vi.fn().mockResolvedValueOnce({ action: 'verifyConnection' }),
+        showErrorMessageFn: verifyFailErr,
+        sonarClientFactory: vi.fn().mockReturnValue({
+          verifyConnection: vi.fn().mockResolvedValue({ ok: false, message: 'Bad token' }),
+        }),
+      });
+      await verifyFailWizard.promptManageProfiles();
+      expect(verifyFailErr).toHaveBeenCalledWith(
+        'SonarQube connection verification failed: Bad token',
+      );
+    });
   });
 });

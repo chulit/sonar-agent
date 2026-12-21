@@ -1277,4 +1277,79 @@ describe('AgentDispatcher - Five-Agent Routing Matrix', () => {
     const resDefault = await dispatcher.dispatchBatch([sampleItem], { targetAgentId: 'clipboard' });
     expect(resDefault.ok).toBe(true);
   });
+
+  it('reads local code snippets from disk and handles missing/erroring files and default env fallbacks', async () => {
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const vscode = await import('vscode');
+
+    const tmpFile = path.join(os.tmpdir(), `sonar-agent-snippet-${Date.now()}.ts`);
+    await fs.writeFile(tmpFile, 'const a = 1;\nconst b = 2;\nconst c = 3;\n', 'utf-8');
+    try {
+      const dispatcher = new AgentDispatcher({
+        fileNavigator: {
+          resolveFilePath: async () => tmpFile,
+        } as unknown as FileNavigator,
+      });
+      const snippet = await dispatcher.readCodeSnippet('src/tmp.ts', 2);
+      expect(snippet).not.toBeNull();
+      expect(snippet!.snippet).toContain('---> [ISSUE HERE] const b = 2;');
+      expect(snippet!.language).toBe('typescript');
+
+      // Missing file read throws -> returns null
+      const badDispatcher = new AgentDispatcher({
+        fileNavigator: {
+          resolveFilePath: async () => `${tmpFile}.does-not-exist`,
+        } as unknown as FileNavigator,
+      });
+      expect(await badDispatcher.readCodeSnippet('src/missing.ts', 1)).toBeNull();
+    } finally {
+      await fs.unlink(tmpFile).catch(() => {});
+    }
+
+    // Exercise default sendToAgentPanelFn, isExtensionInstalledFn, getExtensionFn, isAntigravityEnvFn
+    const origExt = (vscode as any).antigravityExtensibility;
+    const origGetExt = vscode.extensions.getExtension;
+    const origAppName = vscode.env.appName;
+    const prevEnv = {
+      GEMINI_CLI: process.env.GEMINI_CLI,
+      ANTIGRAVITY_IDE: process.env.ANTIGRAVITY_IDE,
+      ANTIGRAVITY_AGENT: process.env.ANTIGRAVITY_AGENT,
+    };
+    try {
+      const d = new AgentDispatcher();
+      await expect((d as any).sendToAgentPanelFn({ message: 'hi' })).rejects.toThrow(
+        /not available/,
+      );
+      (vscode as any).antigravityExtensibility = {
+        sendToAgentPanel: vi.fn().mockResolvedValue(true),
+      };
+      expect(await (d as any).sendToAgentPanelFn({ message: 'hi' })).toBe(true);
+
+      vi.spyOn(vscode.extensions, 'getExtension').mockImplementation(() => {
+        throw new Error('ext fail');
+      });
+      expect((d as any).isExtensionInstalledFn('x.y')).toBe(false);
+      expect((d as any).getExtensionFn('x.y')).toBeUndefined();
+
+      delete process.env.GEMINI_CLI;
+      delete process.env.ANTIGRAVITY_IDE;
+      delete process.env.ANTIGRAVITY_AGENT;
+      (vscode.env as any).appName = 'Visual Studio Code';
+      expect((d as any).isAntigravityEnvFn()).toBe(false);
+
+      (vscode.env as any).appName = 'Antigravity';
+      expect((d as any).isAntigravityEnvFn()).toBe(true);
+    } finally {
+      (vscode as any).antigravityExtensibility = origExt;
+      vscode.extensions.getExtension = origGetExt;
+      (vscode.env as any).appName = origAppName;
+      if (prevEnv.GEMINI_CLI !== undefined) process.env.GEMINI_CLI = prevEnv.GEMINI_CLI;
+      if (prevEnv.ANTIGRAVITY_IDE !== undefined)
+        process.env.ANTIGRAVITY_IDE = prevEnv.ANTIGRAVITY_IDE;
+      if (prevEnv.ANTIGRAVITY_AGENT !== undefined)
+        process.env.ANTIGRAVITY_AGENT = prevEnv.ANTIGRAVITY_AGENT;
+    }
+  });
 });

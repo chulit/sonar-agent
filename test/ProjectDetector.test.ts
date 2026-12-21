@@ -375,6 +375,68 @@ describe('ProjectDetector - SonarQube Cloud organization', () => {
     expect(config.serverUrl).toBe('');
     expect(config.projectKey).toBe('');
     expect(config.hasToken).toBe(false);
+    expect(await detector.getToken()).toBeUndefined();
+    expect(detector.isConfiguredSync()).toBe(false);
+  });
+
+  it('throws on unknown profile mutations, handles duplicate slug ids, and handles missing properties', async () => {
+    const detector = new ProjectDetector({
+      secretStorage,
+      workspaceConfig,
+      workspaceRoot: '/missing-root',
+      readFileFn: async () => {
+        throw new Error('ENOENT');
+      },
+    });
+    const p1 = await detector.createProfile({
+      name: 'Main',
+      serverUrl: 'http://sonar',
+      projectKey: 'k1',
+    });
+    const p2 = await detector.createProfile({
+      name: 'Main',
+      serverUrl: 'http://sonar',
+      projectKey: 'k2',
+    });
+    expect(p2.id).toBe(`${p1.id}-2`);
+
+    await expect(detector.updateProfileToken('missing', 'tok')).rejects.toThrow(
+      /Unknown connection profile/,
+    );
+    await expect(detector.renameProfile('missing', 'X')).rejects.toThrow(
+      /Unknown connection profile/,
+    );
+    await expect(detector.updateProfileTarget('missing', { projectKey: 'z' })).rejects.toThrow(
+      /Unknown connection profile/,
+    );
+
+    const updated = await detector.updateProfileTarget(p1.id, { organization: '  ' });
+    expect(updated.organization).toBeUndefined();
+
+    // Update token and exercise cached read + default workspaceConfig fallback
+    await detector.updateProfileToken(p1.id, 'tok-p1');
+    await detector.activateProfile(p1.id);
+    expect(await detector.getToken()).toBe('tok-p1');
+    expect(detector.isConfiguredSync()).toBe(true);
+
+    // No profiles path with activeToken cached
+    await detector.deleteProfile(p1.id);
+    await detector.deleteProfile(p2.id);
+    await detector.setToken('standalone-tok');
+    expect(await detector.getToken()).toBe('standalone-tok');
+    expect(await detector.detectWorkspaceProperties()).toBeNull();
+    expect((await detector.getCreationSuggestion()).serverUrl).toBeUndefined();
+
+    // Empty properties line / invalid token lookup
+    expect(ProjectDetector.parseProperties('# comment\n\nnoequals')).toEqual({
+      hasPlaintextCredentials: false,
+    });
+    expect(
+      await new ProjectDetector({
+        secretStorage,
+        workspaceConfig: { get: (_k, d) => d as any, update: async () => {} },
+      }).getToken(),
+    ).toBe('standalone-tok');
   });
 });
 

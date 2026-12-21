@@ -293,6 +293,15 @@ describe('TestFrameworkDetector & Coverage Gap Test Generator', () => {
       expect(detector.getTestFileName(undefined, 'Vitest')).toBe('example.test.ts');
       const fallback = await detector.detectFramework('src/app.ts');
       expect(fallback.name).toBe('Vitest');
+
+      // Exercise default fileExistsFn returning true on an existing file
+      const defaultDetector = new (
+        await import('../src/modules/TestFrameworkDetector.js')
+      ).TestFrameworkDetector({
+        workspaceRoot: process.cwd(),
+        readFileFn: async () => null,
+      });
+      await defaultDetector.detectFramework('src/app.ts');
     });
   });
 });

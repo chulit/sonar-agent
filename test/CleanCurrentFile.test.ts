@@ -191,6 +191,46 @@ describe('FileIssueAggregator & Clean Current File', () => {
         asRelativePathFn: () => 'src/sample.ts',
       });
       expect(throwingAgg.aggregateIssuesForDocument('/workspace/src/sample.ts')).toEqual([]);
+
+      // Cover default getDiagnosticsFn / asRelativePathFn error fallbacks and normalizeFilePath colon stripping
+      const origGetDiag = vscode.languages.getDiagnostics;
+      const origAsRel = vscode.workspace.asRelativePath;
+      vi.spyOn(vscode.languages, 'getDiagnostics').mockImplementation(() => {
+        throw new Error('diag fail');
+      });
+      vi.spyOn(vscode.workspace, 'asRelativePath').mockImplementation(() => {
+        throw new Error('rel fail');
+      });
+      try {
+        const defaultAgg = new FileIssueAggregator({
+          getCachedIssuesFn: () => [
+            {
+              ...sampleIssues[0],
+              filePath: 'proj:src/sample.ts',
+              component: 'proj:src/sample.ts',
+            },
+          ],
+        });
+        expect(
+          defaultAgg.aggregateIssuesForDocument(vscode.Uri.file('/workspace/src/sample.ts')),
+        ).toHaveLength(1);
+        expect(
+          defaultAgg.findMatchingCachedIssues('src/sample.ts', [
+            { ...sampleIssues[0], filePath: 'proj:src/sample.ts', component: 'proj:src/sample.ts' },
+          ]),
+        ).toHaveLength(1);
+        expect(
+          defaultAgg.extractSonarDiagnostics(
+            vscode.Uri.file('/workspace/src/sample.ts'),
+            'src/sample.ts',
+          ),
+        ).toEqual([]);
+        // String fallback path inside default asRelativePathFn
+        expect((defaultAgg as any).asRelativePathFn('src/str.ts')).toBe('src/str.ts');
+      } finally {
+        vscode.languages.getDiagnostics = origGetDiag;
+        vscode.workspace.asRelativePath = origAsRel;
+      }
     });
   });
 

@@ -93,6 +93,35 @@ describe('extension entrypoint', () => {
     const doc = { uri: vscode.Uri.file('/src/index.ts') };
     await registeredCommands.get('sonarAgent.fixWithAgent')!(diag, doc);
 
+    // Test explainRuleWithAgent with null and valid diagnostic
+    await registeredCommands.get('sonarAgent.explainRuleWithAgent')!(null, null);
+    await registeredCommands.get('sonarAgent.explainRuleWithAgent')!(diag, doc);
+
+    // Test cleanCurrentFile with URI (success and failure)
+    const openDocSpy = vi
+      .spyOn(vscode.workspace, 'openTextDocument')
+      .mockResolvedValueOnce(doc as any)
+      .mockRejectedValueOnce(new Error('open failed'))
+      .mockResolvedValueOnce(doc as any)
+      .mockRejectedValueOnce(new Error('open failed'));
+    await registeredCommands.get('sonarAgent.cleanCurrentFile')!(vscode.Uri.file('/src/index.ts'));
+    await registeredCommands.get('sonarAgent.cleanCurrentFile')!(vscode.Uri.file('/src/bad.ts'));
+
+    // Test generateMissingTests with URI (success and failure)
+    await registeredCommands.get('sonarAgent.generateMissingTests')!({
+      scheme: 'file',
+      fsPath: '/src/index.ts',
+    });
+    await registeredCommands.get('sonarAgent.generateMissingTests')!({
+      scheme: 'file',
+      fsPath: '/src/bad.ts',
+    });
+    expect(openDocSpy).toHaveBeenCalledTimes(4);
+
+    // Test checkStagedFiles and resetLocalFixes
+    await registeredCommands.get('sonarAgent.checkStagedFiles')!();
+    await registeredCommands.get('sonarAgent.resetLocalFixes')!();
+
     // Test resetConnection - Disconnect confirmed
     vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValueOnce('Disconnect' as any);
     const infoSpy = vi
