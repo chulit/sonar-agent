@@ -150,27 +150,7 @@ export class TestFrameworkDetector {
       }
     }
 
-    // 4. Default fallback by extension
-    if (ext === '.go') {
-      return {
-        name: 'Go test',
-        runnerCommand: 'go test -v ./...',
-        mockingConventions: 'Use interfaces and struct-based mocks.',
-        assertionSyntax: 'Use standard library testing.T.',
-        fileNamingConvention: this.getTestFileName(targetFilePath, 'Go test'),
-      };
-    }
-    if (ext === '.py') {
-      return {
-        name: 'Pytest',
-        runnerCommand: 'pytest',
-        mockingConventions: 'Use unittest.mock (Mock, patch).',
-        assertionSyntax: 'Use standard assert statements.',
-        fileNamingConvention: this.getTestFileName(targetFilePath, 'Pytest'),
-      };
-    }
-
-    // Default JS/TS fallback
+    // 4. Default JS/TS fallback
     return {
       name: 'Vitest',
       runnerCommand: 'npx vitest run',

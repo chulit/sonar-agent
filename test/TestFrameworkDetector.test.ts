@@ -279,5 +279,29 @@ describe('TestFrameworkDetector & Coverage Gap Test Generator', () => {
       await messageListener({ command: 'generateMissingTests', item: sampleCoverageItem });
       expect(genSpy).toHaveBeenCalledWith(sampleCoverageItem, undefined);
     });
+
+    it('returns default test filenames when targetFilePath is omitted and handles invalid package.json', async () => {
+      const detector = new (
+        await import('../src/modules/TestFrameworkDetector.js')
+      ).TestFrameworkDetector({
+        workspaceRoot: '/nonexistent-workspace-path',
+        fileExistsFn: async () => false,
+        readFileFn: async () => '{invalid json',
+      });
+      expect(detector.getTestFileName(undefined, 'Go test')).toBe('main_test.go');
+      expect(detector.getTestFileName(undefined, 'Pytest')).toBe('test_main.py');
+      expect(detector.getTestFileName(undefined, 'Vitest')).toBe('example.test.ts');
+      const fallback = await detector.detectFramework('src/app.ts');
+      expect(fallback.name).toBe('Vitest');
+
+      // Exercise default fileExistsFn returning true on an existing file
+      const defaultDetector = new (
+        await import('../src/modules/TestFrameworkDetector.js')
+      ).TestFrameworkDetector({
+        workspaceRoot: process.cwd(),
+        readFileFn: async () => null,
+      });
+      await defaultDetector.detectFramework('src/app.ts');
+    });
   });
 });

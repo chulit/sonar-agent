@@ -375,39 +375,41 @@ export class SonarClient {
     return [];
   }
 
-  private getOverviewMetricKeys(isNewCode: boolean): string {
-    return isNewCode
-      ? [
-          'new_bugs',
-          'new_reliability_rating',
-          'new_vulnerabilities',
-          'new_security_rating',
-          'new_code_smells',
-          'new_maintainability_rating',
-          'new_accepted_issues',
-          'new_coverage',
-          'new_lines_to_cover',
-          'new_duplicated_lines_density',
-          'new_duplicated_lines',
-          'new_security_hotspots',
-          'new_security_review_rating',
-        ].join(',')
-      : [
-          'bugs',
-          'reliability_rating',
-          'vulnerabilities',
-          'security_rating',
-          'code_smells',
-          'sqale_rating',
-          'accepted_issues',
-          'wont_fix_issues',
-          'coverage',
-          'lines_to_cover',
-          'duplicated_lines_density',
-          'duplicated_lines',
-          'security_hotspots',
-          'security_review_rating',
-        ].join(',');
+  private getNewCodeMetricKeys(): string {
+    return [
+      'new_bugs',
+      'new_reliability_rating',
+      'new_vulnerabilities',
+      'new_security_rating',
+      'new_code_smells',
+      'new_maintainability_rating',
+      'new_accepted_issues',
+      'new_coverage',
+      'new_lines_to_cover',
+      'new_duplicated_lines_density',
+      'new_duplicated_lines',
+      'new_security_hotspots',
+      'new_security_review_rating',
+    ].join(',');
+  }
+
+  private getOverallMetricKeys(): string {
+    return [
+      'bugs',
+      'reliability_rating',
+      'vulnerabilities',
+      'security_rating',
+      'code_smells',
+      'sqale_rating',
+      'accepted_issues',
+      'wont_fix_issues',
+      'coverage',
+      'lines_to_cover',
+      'duplicated_lines_density',
+      'duplicated_lines',
+      'security_hotspots',
+      'security_review_rating',
+    ].join(',');
   }
 
   private async fetchMeasuresWithFallback(
@@ -556,7 +558,7 @@ export class SonarClient {
     codePeriod: SonarCodePeriod = 'overall',
   ): Promise<SonarOverview> {
     const isNewCode = codePeriod === 'new';
-    const metricKeys = this.getOverviewMetricKeys(isNewCode);
+    const metricKeys = isNewCode ? this.getNewCodeMetricKeys() : this.getOverallMetricKeys();
     const response = await this.fetchMeasuresWithFallback(projectKey, metricKeys);
 
     const data = (await response.json()) as {

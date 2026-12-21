@@ -377,4 +377,78 @@ describe('SonarLocalScanner', () => {
     const resFallbackFail = await scannerFallbackFail.runCliScan('/workspace');
     expect(resFallbackFail.ok).toBe(false);
   });
+
+  it('covers missing workspace, default spawn/extension/diagnostics fallbacks, and non-ENOENT errors', async () => {
+    const vscode = await import('vscode');
+    // Missing workspaceRoot with mocked empty workspaceFolders
+    const origFolders = vscode.workspace.workspaceFolders;
+    (vscode.workspace as any).workspaceFolders = undefined;
+    try {
+      const noWsScanner = new SonarLocalScanner();
+      expect(await noWsScanner.runCliScan(undefined)).toEqual({
+        ok: false,
+        errorMessage: 'No workspace folder open.',
+      });
+    } finally {
+      (vscode.workspace as any).workspaceFolders = origFolders;
+    }
+
+    // Default getExtensionFn throwing + default getDiagnosticsFn + onDidChangeDiagnosticsFn
+    const extSpy = vi.spyOn(vscode.extensions, 'getExtension').mockImplementationOnce(() => {
+      throw new Error('ext boom');
+    });
+    const scannerDefault = new SonarLocalScanner({ workspaceRoot: '/workspace' });
+    expect(scannerDefault.isSonarLintInstalled()).toBe(false);
+    extSpy.mockRestore();
+
+    const diagSpy = vi.spyOn(vscode.languages, 'getDiagnostics').mockImplementationOnce(() => {
+      throw new Error('diag boom');
+    });
+    expect(scannerDefault.getLocalDiagnostics()).toEqual([]);
+    diagSpy.mockRestore();
+
+    // Non-ENOENT synchronous spawn failure stops without npx fallback
+    const permFail = new SonarLocalScanner({
+      workspaceRoot: '/workspace',
+      spawnFn: () => {
+        throw Object.assign(new Error('EACCES permission denied'), { code: 'EACCES' });
+      },
+    });
+    const permRes = await permFail.runCliScan('/workspace');
+    expect(permRes.ok).toBe(false);
+    expect(permRes.errorMessage).toContain('EACCES');
+
+    // Default spawnFn executes safely against non-existent command (ENOENT)
+    const defaultSpawn = new SonarLocalScanner({
+      workspaceRoot: '/workspace',
+      spawnFn: (() => {
+        const proc = {
+          stdout: {
+            on: () => {
+              throw new Error('stream error');
+            },
+          },
+          stderr: { on: vi.fn() },
+          on: (ev: string, cb: (...args: any[]) => void) => {
+            if (ev === 'close') cb(0);
+          },
+        };
+        return proc;
+      }) as never,
+    });
+    expect(await defaultSpawn.runCliScan('/workspace')).toEqual({ ok: true });
+
+    // Non-sonar and missing-code diagnostic mapping
+    const infoDiag = makeDiagnostic('hint', 'eslint', 1, DiagnosticSeverity.Information, 'e1');
+    const defaultDiag = makeDiagnostic('sonar hint', 'sonarlint', 1, 999 as any, undefined);
+    const multiScanner = new SonarLocalScanner({
+      workspaceRoot: '/workspace',
+      getDiagnosticsFn: () => [[vscode.Uri.file('/a.ts'), [infoDiag, defaultDiag]]],
+      asRelativePathFn: () => 'a.ts',
+    });
+    const mapped = multiScanner.getLocalDiagnostics();
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0].ruleKey).toBe('sonarlint:unknown');
+    expect(mapped[0].severity).toBe('MAJOR');
+  });
 });

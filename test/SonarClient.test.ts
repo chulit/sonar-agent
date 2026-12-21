@@ -1277,4 +1277,52 @@ describe('SonarClient - Edge Cases, Fallbacks & Error Branches', () => {
     expect(hotspots[0].inNewCodePeriod).toBe(true);
     expect(hotspots[0].id).toBe('HOTSPOT-1');
   });
+
+  it('getIssues filters by security and maintainability categories and throws on HTTP error', async () => {
+    const capturedUrls: string[] = [];
+    const fetchFn = vi.fn().mockImplementation(async (url: string) => {
+      capturedUrls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ issues: [] }),
+      };
+    });
+    const client = new SonarClient({
+      serverUrl: 'http://localhost:9000',
+      token: 'tok',
+      fetchFn: fetchFn as any,
+    });
+
+    await client.getIssues('proj', 'security');
+    await client.getIssues('proj', 'maintainability');
+    expect(capturedUrls[0]).toContain('types=VULNERABILITY');
+    expect(capturedUrls[1]).toContain('types=CODE_SMELL');
+
+    const failClient = new SonarClient({
+      serverUrl: 'http://localhost:9000',
+      token: 'tok',
+      fetchFn: vi
+        .fn()
+        .mockResolvedValue({ ok: false, status: 500, statusText: 'Server Error' }) as any,
+    });
+    await expect(failClient.getIssues('proj', 'security')).rejects.toThrow(
+      /Failed to fetch issues/,
+    );
+  });
+
+  it('throws on non-403 HTTP error in issue mutation requests', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+    });
+    const client = new SonarClient({
+      serverUrl: 'http://localhost:9000',
+      token: 'tok',
+      fetchFn: fetchFn as any,
+    });
+
+    await expect(client.addIssueComment('ISSUE-1', 'hello')).rejects.toThrow(/HTTP 500/);
+  });
 });

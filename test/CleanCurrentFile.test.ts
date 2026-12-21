@@ -145,6 +145,93 @@ describe('FileIssueAggregator & Clean Current File', () => {
 
       expect(results).toHaveLength(0);
     });
+
+    it('handles object/missing diagnostic codes, all severities, string/document inputs, and thrown getDiagnosticsFn', () => {
+      const makeDiag = (
+        severity: vscode.DiagnosticSeverity | undefined,
+        code: vscode.Diagnostic['code'],
+        msg: string,
+      ) =>
+        ({
+          range: new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1)),
+          message: msg,
+          severity,
+          source: 'sonar',
+          code,
+        }) as unknown as vscode.Diagnostic;
+
+      const aggregator = new FileIssueAggregator({
+        getCachedIssuesFn: () => [],
+        getDiagnosticsFn: () => [
+          makeDiag(
+            vscode.DiagnosticSeverity.Warning,
+            { value: 'ts:S1', target: vscode.Uri.file('/x') },
+            'warn',
+          ),
+          makeDiag(vscode.DiagnosticSeverity.Information, undefined, 'info'),
+          makeDiag(vscode.DiagnosticSeverity.Hint, 'ts:S2', 'hint'),
+          makeDiag(undefined, 'ts:S3', 'default'),
+        ],
+        asRelativePathFn: () => 'src/sample.ts',
+      });
+
+      const fromString = aggregator.aggregateIssuesForDocument('/workspace/src/sample.ts');
+      expect(fromString.map((i) => i.severity)).toEqual(['MAJOR', 'MINOR', 'INFO', 'MAJOR']);
+      expect(fromString[0].ruleKey).toBe('ts:S1');
+      expect(fromString[1].ruleKey).toBe('sonarlint:unknown');
+
+      const docLike = { uri: vscode.Uri.file('/workspace/src/sample.ts') } as vscode.TextDocument;
+      expect(aggregator.aggregateIssuesForDocument(docLike)).toHaveLength(4);
+
+      const throwingAgg = new FileIssueAggregator({
+        getCachedIssuesFn: () => [],
+        getDiagnosticsFn: () => {
+          throw new Error('diagnostics unavailable');
+        },
+        asRelativePathFn: () => 'src/sample.ts',
+      });
+      expect(throwingAgg.aggregateIssuesForDocument('/workspace/src/sample.ts')).toEqual([]);
+
+      // Cover default getDiagnosticsFn / asRelativePathFn error fallbacks and normalizeFilePath colon stripping
+      const origGetDiag = vscode.languages.getDiagnostics;
+      const origAsRel = vscode.workspace.asRelativePath;
+      vi.spyOn(vscode.languages, 'getDiagnostics').mockImplementation(() => {
+        throw new Error('diag fail');
+      });
+      vi.spyOn(vscode.workspace, 'asRelativePath').mockImplementation(() => {
+        throw new Error('rel fail');
+      });
+      try {
+        const defaultAgg = new FileIssueAggregator({
+          getCachedIssuesFn: () => [
+            {
+              ...sampleIssues[0],
+              filePath: 'proj:src/sample.ts',
+              component: 'proj:src/sample.ts',
+            },
+          ],
+        });
+        expect(
+          defaultAgg.aggregateIssuesForDocument(vscode.Uri.file('/workspace/src/sample.ts')),
+        ).toHaveLength(1);
+        expect(
+          defaultAgg.findMatchingCachedIssues('src/sample.ts', [
+            { ...sampleIssues[0], filePath: 'proj:src/sample.ts', component: 'proj:src/sample.ts' },
+          ]),
+        ).toHaveLength(1);
+        expect(
+          defaultAgg.extractSonarDiagnostics(
+            vscode.Uri.file('/workspace/src/sample.ts'),
+            'src/sample.ts',
+          ),
+        ).toEqual([]);
+        // String fallback path inside default asRelativePathFn
+        expect((defaultAgg as any).asRelativePathFn('src/str.ts')).toBe('src/str.ts');
+      } finally {
+        vscode.languages.getDiagnostics = origGetDiag;
+        vscode.workspace.asRelativePath = origAsRel;
+      }
+    });
   });
 
   describe('SonarOverviewViewProvider.cleanCurrentFile', () => {

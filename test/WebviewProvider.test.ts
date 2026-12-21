@@ -1486,5 +1486,119 @@ describe('SonarOverviewViewProvider - Issue Lifecycle Actions', () => {
       expect(html).toContain('id="reset-local-fixes-btn"');
       expect(html).toContain('id="batch-mark-fixed-btn"');
     });
+
+    it('switches code period in demo mode and disconnected state', async () => {
+      provider.resolveWebviewView(mockWebviewView, {} as any, {} as any);
+      // Disconnected state with _currentDetailCategory set
+      (provider as any)._currentDetailCategory = 'reliability';
+      mockProjectDetector.getConfig = vi.fn().mockResolvedValue({ serverUrl: '', projectKey: '' });
+      mockProjectDetector.getToken = vi.fn().mockResolvedValue(undefined);
+      await provider.handleSwitchCodePeriod('new');
+      expect(postedMessages.some((m) => m.type === 'codePeriodState' && m.period === 'new')).toBe(
+        true,
+      );
+
+      // Demo mode with _currentDetailCategory set
+      await provider.enableDemoMode();
+      await provider.handleSwitchCodePeriod('overall');
+      expect(postedMessages.some((m) => m.type === 'overviewUpdated')).toBe(true);
+    });
+
+    it('syncs diagnostics across severities and handles missing or unresolved paths', async () => {
+      const diagSet = vi.fn();
+      const diagClear = vi.fn();
+      (provider as any).diagnosticCollection = { set: diagSet, clear: diagClear };
+      (provider as any).fileNavigator = {
+        resolveFilePath: vi.fn().mockImplementation(async (p: string) => {
+          if (p === 'missing.ts') return undefined;
+          return `/workspace/${p}`;
+        }),
+      };
+
+      await provider.syncDiagnostics([
+        {
+          id: '1',
+          ruleKey: 'ts:S1',
+          message: 'blocker',
+          component: 'a.ts',
+          filePath: 'a.ts',
+          line: 3,
+          type: 'BUG',
+          severity: 'BLOCKER',
+          status: 'OPEN',
+          tags: [],
+          creationDate: '',
+        },
+        {
+          id: '2',
+          ruleKey: 'ts:S2',
+          message: 'major',
+          component: 'a.ts',
+          filePath: 'a.ts',
+          line: 0,
+          type: 'CODE_SMELL',
+          severity: 'MAJOR',
+          status: 'OPEN',
+          tags: [],
+          creationDate: '',
+        },
+        {
+          id: '3',
+          ruleKey: 'ts:S3',
+          message: 'minor',
+          component: 'b.ts',
+          filePath: 'b.ts',
+          line: 5,
+          type: 'CODE_SMELL',
+          severity: 'MINOR',
+          status: 'OPEN',
+          tags: [],
+          creationDate: '',
+        },
+        {
+          id: '4',
+          ruleKey: 'ts:S4',
+          message: 'no path',
+          component: '',
+          filePath: '',
+          type: 'BUG',
+          severity: 'CRITICAL',
+          status: 'OPEN',
+          tags: [],
+          creationDate: '',
+        },
+        {
+          id: '5',
+          ruleKey: 'ts:S5',
+          message: 'unresolved',
+          component: 'missing.ts',
+          filePath: 'missing.ts',
+          type: 'BUG',
+          severity: 'CRITICAL',
+          status: 'OPEN',
+          tags: [],
+          creationDate: '',
+        },
+      ]);
+
+      expect(diagClear).toHaveBeenCalledTimes(1);
+      expect(diagSet).toHaveBeenCalled();
+    });
+
+    it('validates empty connect input and handles switchProfile errors', async () => {
+      provider.resolveWebviewView(mockWebviewView, {} as any, {} as any);
+      await (provider as any)._handleConnect('', '');
+      expect(
+        postedMessages.some(
+          (m) => m.type === 'error' && m.message === 'Server URL and User Token are required.',
+        ),
+      ).toBe(true);
+
+      mockProjectDetector.activateProfile = vi.fn().mockRejectedValue(new Error('profile missing'));
+      await (provider as any)._handleSwitchProfile('unknown');
+      expect(
+        postedMessages.some((m) => m.type === 'error' && m.message === 'profile missing'),
+      ).toBe(true);
+    });
   });
 });

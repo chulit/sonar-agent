@@ -230,4 +230,106 @@ describe('GitStageGuard', () => {
     expect(result.issues).toEqual([]);
     expect(mockWarningMessageFn).not.toHaveBeenCalled();
   });
+
+  it('covers default gitApiAccessor, config/message fallbacks, open repository events, and edge guards', async () => {
+    const vscode = await import('vscode');
+    const guardDefault = new GitStageGuard({
+      getCachedIssuesFn: () => [],
+      dispatchBatchFn: mockDispatchBatchFn,
+    });
+    expect(typeof guardDefault.isEnabled()).toBe('boolean');
+
+    // Default gitApiAccessor with missing extension, inactive extension, and throwing activate
+    const extSpy = vi
+      .spyOn(vscode.extensions, 'getExtension')
+      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce({
+        isActive: false,
+        activate: vi.fn().mockResolvedValue(undefined),
+        exports: { getAPI: () => ({ repositories: [] }) },
+      } as any)
+      .mockImplementationOnce(() => {
+        throw new Error('git ext boom');
+      });
+    expect(await (guardDefault as any).gitApiAccessor()).toBeUndefined();
+    expect(await (guardDefault as any).gitApiAccessor()).toEqual({ repositories: [] });
+    expect(await (guardDefault as any).gitApiAccessor()).toBeUndefined();
+    extSpy.mockRestore();
+
+    // Default message helpers
+    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValueOnce(undefined as any);
+    vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValueOnce(undefined as any);
+    await (guardDefault as any).showWarningMessageFn('warn', 'ok');
+    await (guardDefault as any).showInformationMessageFn('info');
+
+    // initialize with repo without state, onDidOpenRepository, and debounce clearTimeout
+    let openRepoCb: ((r: any) => void) | undefined;
+    let stateCb: (() => void) | undefined;
+    let enabled = true;
+    const guardInit = new GitStageGuard({
+      workspaceRoot: '/workspace',
+      getCachedIssuesFn: () => [
+        { ...sampleIssues[0], filePath: undefined as any },
+        sampleIssues[0],
+      ],
+      dispatchBatchFn: mockDispatchBatchFn,
+      gitApiAccessor: async () => ({
+        repositories: [
+          {},
+          {
+            state: {
+              indexChanges: [],
+              onDidChange: (cb: () => void) => {
+                stateCb = cb;
+                return { dispose: vi.fn() };
+              },
+            },
+          },
+        ],
+        onDidOpenRepository: (cb: (r: any) => void) => {
+          openRepoCb = cb;
+          return { dispose: vi.fn() };
+        },
+      }),
+      isEnabledFn: () => enabled,
+    });
+    vi.useFakeTimers();
+    try {
+      await guardInit.initialize();
+      openRepoCb?.({ state: { indexChanges: [], onDidChange: () => ({ dispose: vi.fn() }) } });
+      // Trigger twice to hit clearTimeout(this.debounceTimer)
+      stateCb?.();
+      stateCb?.();
+      // Disabled listener path
+      enabled = false;
+      stateCb?.();
+      await vi.advanceTimersByTimeAsync(350);
+      guardInit.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Re-entrant checkStagedFiles returns early while isChecking is true
+    (guardDefault as any).isChecking = true;
+    expect(await guardDefault.checkStagedFiles(true)).toEqual({
+      stagedFileCount: 0,
+      issueCount: 0,
+      issues: [],
+    });
+    (guardDefault as any).isChecking = false;
+
+    // interactive=true with no staged files
+    const noFilesGuard = new GitStageGuard({
+      getCachedIssuesFn: () => [],
+      dispatchBatchFn: mockDispatchBatchFn,
+      gitApiAccessor: async () => undefined,
+      showInformationMessageFn: mockInformationMessageFn,
+    });
+    expect(await noFilesGuard.checkStagedFiles(true)).toEqual({
+      stagedFileCount: 0,
+      issueCount: 0,
+      issues: [],
+    });
+    expect(mockInformationMessageFn).toHaveBeenCalledWith('No staged git files detected.');
+  });
 });

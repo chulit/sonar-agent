@@ -17,16 +17,27 @@ export interface DemoProject {
 type RatingMetric = [number, SonarRating];
 type ConditionTuple = [QualityGateStatusValue, string, string, string, string];
 
-function createOverview(
-  period: SonarCodePeriod,
-  sec: RatingMetric,
-  rel: RatingMetric,
-  maint: RatingMetric,
-  acceptedIssues: number,
-  cov: [number, number],
-  dup: [number, number],
-  hot: RatingMetric,
-): SonarOverview {
+interface OverviewParams {
+  period: SonarCodePeriod;
+  sec: RatingMetric;
+  rel: RatingMetric;
+  maint: RatingMetric;
+  acceptedIssues: number;
+  cov: [number, number];
+  dup: [number, number];
+  hot: RatingMetric;
+}
+
+function createOverview({
+  period,
+  sec,
+  rel,
+  maint,
+  acceptedIssues,
+  cov,
+  dup,
+  hot,
+}: OverviewParams): SonarOverview {
   return {
     security: { count: sec[0], rating: sec[1] },
     reliability: { count: rel[0], rating: rel[1] },
@@ -62,27 +73,27 @@ export class DemoData {
 
   static getOverview(period: SonarCodePeriod = 'overall'): SonarOverview {
     if (period === 'new') {
-      return createOverview(
-        'new',
-        [1, 'B'],
-        [2, 'B'],
-        [4, 'A'],
-        0,
-        [78.5, 140],
-        [0.0, 0],
-        [1, 'A'],
-      );
+      return createOverview({
+        period: 'new',
+        sec: [1, 'B'],
+        rel: [2, 'B'],
+        maint: [4, 'A'],
+        acceptedIssues: 0,
+        cov: [78.5, 140],
+        dup: [0.0, 0],
+        hot: [1, 'A'],
+      });
     }
-    return createOverview(
-      'overall',
-      [3, 'D'],
-      [5, 'C'],
-      [18, 'B'],
-      2,
-      [64.2, 850],
-      [8.4, 120],
-      [4, 'E'],
-    );
+    return createOverview({
+      period: 'overall',
+      sec: [3, 'D'],
+      rel: [5, 'C'],
+      maint: [18, 'B'],
+      acceptedIssues: 2,
+      cov: [64.2, 850],
+      dup: [8.4, 120],
+      hot: [4, 'E'],
+    });
   }
 
   static getQualityGate(period: SonarCodePeriod = 'overall'): QualityGateStatus {

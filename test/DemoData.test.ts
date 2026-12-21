@@ -38,6 +38,11 @@ describe('DemoData', () => {
     expect(gate.conditions.length).toBeGreaterThan(0);
     const errorCondition = gate.conditions.find((c) => c.status === 'ERROR');
     expect(errorCondition).toBeDefined();
+
+    const newGate = DemoData.getQualityGate('new');
+    expect(newGate.period).toBe('new');
+    expect(newGate.status).toBe('ERROR');
+    expect(newGate.conditions.some((c) => c.metricKey === 'new_coverage')).toBe(true);
   });
 
   it('returns sample detail items across all issue categories', () => {
@@ -94,5 +99,8 @@ describe('DemoData', () => {
 
     const duplicationsNew = DemoData.getDetails('duplications', 'new');
     expect(duplicationsNew).toHaveLength(0);
+
+    const unknownCategory = DemoData.getDetails('unknown-category');
+    expect(unknownCategory.length).toBeGreaterThan(0);
   });
 });

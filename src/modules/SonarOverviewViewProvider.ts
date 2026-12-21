@@ -185,154 +185,7 @@ export class SonarOverviewViewProvider implements vscode.WebviewViewProvider, vs
       try {
         const textSuffix = message.text ? ` text="${message.text}"` : '';
         Logger.info(`[Host] onDidReceiveMessage: command=${message.command}${textSuffix}`);
-        switch (message.command) {
-          case 'log': {
-            Logger.info(`[Webview] ${message.text}`);
-            break;
-          }
-          case 'ready':
-          case 'init': {
-            this._webviewReady = true;
-            if (this._lastStateMessage && this._view) {
-              await this._view.webview.postMessage(this._lastStateMessage);
-            }
-            await this._syncState();
-            break;
-          }
-          case 'connect': {
-            await this._handleConnect(message.serverUrl, message.token);
-            break;
-          }
-          case 'disconnect': {
-            await this._handleDisconnect();
-            break;
-          }
-          case 'selectProject': {
-            if (message.projectKey) {
-              await this.projectDetector.setProjectKey(message.projectKey);
-              await this._syncState();
-            }
-            break;
-          }
-          case 'switchProfile': {
-            await this._handleSwitchProfile(message.profileId);
-            break;
-          }
-          case 'createProfile': {
-            await this.promptCreateProfile();
-            break;
-          }
-          case 'configure': {
-            await this.promptConfigureConnection();
-            break;
-          }
-          case 'openProjectPicker': {
-            await this.promptProjectSelection();
-            break;
-          }
-          case 'fetchDetails': {
-            await this._handleFetchDetails(message.category);
-            break;
-          }
-          case 'openFile': {
-            await this.fileNavigator.openFileAtLine(message.filePath, message.line);
-            break;
-          }
-          case 'sendToAgent': {
-            await this._handleSendToAgent(message.item, message.targetAgentId);
-            break;
-          }
-          case 'sendBatchToAgent': {
-            await this._handleSendBatchToAgent(message.items, message.targetAgentId);
-            break;
-          }
-          case 'cleanCurrentFile': {
-            await this.cleanCurrentFile();
-            break;
-          }
-          case 'generateMissingTests': {
-            await this.generateMissingTests(message.item, message.targetAgentId);
-            break;
-          }
-          case 'checkStagedFiles': {
-            await this.checkStagedFiles(true);
-            break;
-          }
-          case 'enableDemoMode': {
-            await this.enableDemoMode();
-            break;
-          }
-          case 'disableDemoMode': {
-            await this.disableDemoMode();
-            break;
-          }
-          case 'fetchIssueTransitions': {
-            await this._handleFetchIssueTransitions(message.issueKey);
-            break;
-          }
-          case 'issueTransition': {
-            await this._handleIssueTransition(message.issueKey, message.transition);
-            break;
-          }
-          case 'assignIssue': {
-            await this._handleAssignIssue(message.issueKey);
-            break;
-          }
-          case 'addIssueComment': {
-            await this._handleAddIssueComment(message.issueKey, message.text);
-            break;
-          }
-          case 'toggleLocalIssueFixed': {
-            await this.toggleLocalIssueFixed(message.issueKey, Boolean(message.fixed));
-            break;
-          }
-          case 'batchToggleLocalIssueFixed': {
-            await this.batchToggleLocalIssueFixed(message.issueKeys, Boolean(message.fixed));
-            break;
-          }
-          case 'resetLocalFixes': {
-            await this.resetLocalFixes();
-            break;
-          }
-          case 'setTargetAgent': {
-            const config = vscode.workspace.getConfiguration('sonarAgent');
-            await config.update('defaultAgent', message.agentId, true);
-            break;
-          }
-          case 'refresh': {
-            await this._syncState();
-            break;
-          }
-          case 'switchTab': {
-            await this.handleSwitchTab(
-              message.tab === 'currentCode' ? 'currentCode' : 'overallCode',
-            );
-            break;
-          }
-          case 'switchCodePeriod': {
-            const period: SonarCodePeriod = message.period === 'new' ? 'new' : 'overall';
-            await this.handleSwitchCodePeriod(period);
-            break;
-          }
-          case 'runCliScan': {
-            await this.handleRunCliScan();
-            break;
-          }
-          case 'installSonarLint': {
-            try {
-              await vscode.commands.executeCommand(
-                'workbench.extensions.installExtension',
-                'sonarsource.sonarlint-vscode',
-              );
-            } catch (err: any) {
-              this._view?.webview.postMessage({
-                type: 'error',
-                message: err?.message || 'Failed to install SonarLint.',
-              });
-            }
-            break;
-          }
-        }
+        await this._dispatchWebviewMessage(message);
       } catch (err: any) {
         console.error('[SonarAgent] Webview message handling error:', err);
         this._view?.webview.postMessage({
@@ -888,11 +741,8 @@ export class SonarOverviewViewProvider implements vscode.WebviewViewProvider, vs
       targetAgentId,
       codePeriod: this._codePeriod,
     });
-    for (const item of items) {
-      if (item.id) {
-        await this.toggleLocalIssueFixed(item.id, true);
-      }
-    }
+    const issueIds = items.map((item) => item.id).filter(Boolean);
+    await this.batchToggleLocalIssueFixed(issueIds, true);
   }
 
   private async _handleFetchDetails(category: string): Promise<void> {
@@ -1071,6 +921,86 @@ export class SonarOverviewViewProvider implements vscode.WebviewViewProvider, vs
     }
   }
 
+  private static readonly _CATEGORY_TO_ISSUE_TYPE: Record<string, string> = {
+    reliability: 'BUG',
+    security: 'VULNERABILITY',
+    maintainability: 'CODE_SMELL',
+  };
+
+  private async _dispatchWebviewMessage(message: any): Promise<void> {
+    const handleReady = async () => {
+      this._webviewReady = true;
+      if (this._lastStateMessage && this._view) {
+        await this._view.webview.postMessage(this._lastStateMessage);
+      }
+      await this._syncState();
+    };
+
+    const handlers: Record<string, () => Promise<unknown> | unknown> = {
+      log: () => Logger.info(`[Webview] ${message.text}`),
+      ready: handleReady,
+      init: handleReady,
+      connect: () => this._handleConnect(message.serverUrl, message.token),
+      disconnect: () => this._handleDisconnect(),
+      selectProject: async () => {
+        if (message.projectKey) {
+          await this.projectDetector.setProjectKey(message.projectKey);
+          await this._syncState();
+        }
+      },
+      switchProfile: () => this._handleSwitchProfile(message.profileId),
+      createProfile: () => this.promptCreateProfile(),
+      configure: () => this.promptConfigureConnection(),
+      openProjectPicker: () => this.promptProjectSelection(),
+      fetchDetails: () => this._handleFetchDetails(message.category),
+      openFile: () => this.fileNavigator.openFileAtLine(message.filePath, message.line),
+      sendToAgent: () => this._handleSendToAgent(message.item, message.targetAgentId),
+      sendBatchToAgent: () => this._handleSendBatchToAgent(message.items, message.targetAgentId),
+      cleanCurrentFile: () => this.cleanCurrentFile(),
+      generateMissingTests: () => this.generateMissingTests(message.item, message.targetAgentId),
+      checkStagedFiles: () => this.checkStagedFiles(true),
+      enableDemoMode: () => this.enableDemoMode(),
+      disableDemoMode: () => this.disableDemoMode(),
+      fetchIssueTransitions: () => this._handleFetchIssueTransitions(message.issueKey),
+      issueTransition: () => this._handleIssueTransition(message.issueKey, message.transition),
+      assignIssue: () => this._handleAssignIssue(message.issueKey),
+      addIssueComment: () => this._handleAddIssueComment(message.issueKey, message.text),
+      toggleLocalIssueFixed: () =>
+        this.toggleLocalIssueFixed(message.issueKey, Boolean(message.fixed)),
+      batchToggleLocalIssueFixed: () =>
+        this.batchToggleLocalIssueFixed(message.issueKeys, Boolean(message.fixed)),
+      resetLocalFixes: () => this.resetLocalFixes(),
+      setTargetAgent: () =>
+        vscode.workspace
+          .getConfiguration('sonarAgent')
+          .update('defaultAgent', message.agentId, true),
+      refresh: () => this._syncState(),
+      switchTab: () =>
+        this.handleSwitchTab(message.tab === 'currentCode' ? 'currentCode' : 'overallCode'),
+      switchCodePeriod: () =>
+        this.handleSwitchCodePeriod(message.period === 'new' ? 'new' : 'overall'),
+      runCliScan: () => this.handleRunCliScan(),
+      installSonarLint: async () => {
+        try {
+          await vscode.commands.executeCommand(
+            'workbench.extensions.installExtension',
+            'sonarsource.sonarlint-vscode',
+          );
+        } catch (err: any) {
+          this._view?.webview.postMessage({
+            type: 'error',
+            message: err?.message || 'Failed to install SonarLint.',
+          });
+        }
+      },
+    };
+
+    const handler = handlers[message.command];
+    if (handler) {
+      await handler();
+    }
+  }
+
   public async reconcileLocallyFixedIssues(
     serverIssues: SonarDetailItem[],
     category?: string,
@@ -1079,35 +1009,33 @@ export class SonarOverviewViewProvider implements vscode.WebviewViewProvider, vs
     if (fixedSet.size === 0) return;
 
     const serverIssueKeys = new Set(serverIssues.map((i) => i.id));
-    let changed = false;
-
-    if (category) {
-      for (const item of this._cachedServerIssues) {
-        if (fixedSet.has(item.id)) {
-          const matchesCategory =
-            (category === 'reliability' && item.type === 'BUG') ||
-            (category === 'security' && item.type === 'VULNERABILITY') ||
-            (category === 'maintainability' && item.type === 'CODE_SMELL');
-          if (matchesCategory && !serverIssueKeys.has(item.id)) {
-            fixedSet.delete(item.id);
-            changed = true;
-          }
-        }
-      }
-    } else {
-      for (const key of Array.from(fixedSet)) {
-        const wasServerIssue = this._cachedServerIssues.some((i) => i.id === key);
-        if (wasServerIssue && !serverIssueKeys.has(key)) {
-          fixedSet.delete(key);
-          changed = true;
-        }
-      }
-    }
+    const changed = this._removeResolvedFixedKeys(fixedSet, serverIssueKeys, category);
 
     if (changed) {
       await this.setLocallyFixedIssues(fixedSet);
       await this.broadcastOptimisticOverview();
     }
+  }
+
+  private _removeResolvedFixedKeys(
+    fixedSet: Set<string>,
+    serverIssueKeys: Set<string>,
+    category?: string,
+  ): boolean {
+    const targetType = category
+      ? SonarOverviewViewProvider._CATEGORY_TO_ISSUE_TYPE[category]
+      : undefined;
+    const candidates = this._cachedServerIssues.filter(
+      (item) => fixedSet.has(item.id) && (!category || item.type === targetType),
+    );
+    let changed = false;
+    for (const item of candidates) {
+      if (!serverIssueKeys.has(item.id)) {
+        fixedSet.delete(item.id);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   public getOptimisticOverview(overview: SonarOverview): SonarOverview {
