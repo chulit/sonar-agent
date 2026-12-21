@@ -6,6 +6,7 @@ import { FileNavigator } from './FileNavigator.js';
 import { ProjectDetector } from './ProjectDetector.js';
 import { DemoData } from './DemoData.js';
 import { TestFrameworkDetector } from './TestFrameworkDetector.js';
+import { Logger } from './Logger.js';
 
 export interface CodeSnippetContext {
   snippet: string;
@@ -30,7 +31,7 @@ export interface AgentDispatcherOptions {
   isAntigravityEnvFn?: () => boolean;
   executeCommandFn?: (command: string, ...args: unknown[]) => Thenable<unknown> | Promise<unknown>;
   clipboardWriteFn?: (text: string) => Thenable<void> | Promise<void>;
-  sendToAgentPanelFn?: (options: SendToAgentPanelOptions) => Thenable<void> | Promise<void>;
+  sendToAgentPanelFn?: (options: SendToAgentPanelOptions) => Thenable<unknown> | Promise<unknown>;
   getDefaultAgentFn?: () => string;
   testFrameworkDetector?: TestFrameworkDetector;
 }
@@ -112,7 +113,8 @@ export class AgentDispatcher {
   private readonly clipboardWriteFn: (text: string) => Thenable<void> | Promise<void>;
   private readonly sendToAgentPanelFn: (
     options: SendToAgentPanelOptions,
-  ) => Thenable<void> | Promise<void>;
+  ) => Thenable<unknown> | Promise<unknown>;
+  private readonly hasCustomSendToAgentPanel: boolean;
   private readonly testFrameworkDetector: TestFrameworkDetector;
 
   constructor(options?: AgentDispatcherOptions) {
@@ -133,11 +135,13 @@ export class AgentDispatcher {
       ((cmd: string, ...args: unknown[]) => vscode.commands.executeCommand(cmd, ...args));
     this.clipboardWriteFn =
       options?.clipboardWriteFn ?? ((text: string) => vscode.env.clipboard.writeText(text));
+    this.hasCustomSendToAgentPanel = Boolean(options?.sendToAgentPanelFn);
     this.sendToAgentPanelFn =
       options?.sendToAgentPanelFn ??
       ((opts) => {
         const ext = (vscode as unknown as Record<string, unknown>).antigravityExtensibility as
-          { sendToAgentPanel?: (opts: SendToAgentPanelOptions) => Thenable<void> } | undefined;
+          | { sendToAgentPanel?: (opts: SendToAgentPanelOptions) => Thenable<unknown> }
+          | undefined;
         if (ext && typeof ext.sendToAgentPanel === 'function') {
           return ext.sendToAgentPanel(opts);
         }
@@ -588,43 +592,20 @@ export class AgentDispatcher {
     return files;
   }
 
-  private async tryOpenAntigravityChat(prompt: string): Promise<boolean> {
-    // 1. Google Antigravity extension for VS Code:
-    // antigravity.addContext injects the prompt directly into Antigravity conversation context!
+  private async tryAttachActiveFileToAntigravity(hasItem: boolean): Promise<boolean> {
+    if (!hasItem) {
+      return false;
+    }
     try {
-      await this.executeCommandFn('antigravity.addContext', prompt);
-      try {
-        await this.executeCommandFn('antigravity.panel.focus');
-      } catch {
-        try {
-          await this.executeCommandFn('antigravity.toggleChatFocus');
-        } catch {
-          // ignore focus error if context was added
-        }
-      }
+      await this.executeCommandFn('antigravity.addFileToChat');
+      Logger.info('[AgentDispatcher] Attached active file via antigravity.addFileToChat.');
       return true;
-    } catch {
-      // antigravity.addContext not available
+    } catch (err) {
+      Logger.debug(
+        `[AgentDispatcher] antigravity.addFileToChat failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
     }
-
-    // 2. Only in standalone Antigravity IDE (where Antigravity is the native built-in IDE agent):
-    if (this.isAntigravityEnvFn()) {
-      const ideCommands = [
-        'antigravity.prioritized.chat.open',
-        'workbench.action.chat.open',
-        'workbench.action.openChat',
-      ];
-      for (const cmd of ideCommands) {
-        try {
-          await this.executeCommandFn(cmd, { query: prompt });
-          return true;
-        } catch {
-          // continue trying next command
-        }
-      }
-    }
-
-    return false;
   }
 
   private async dispatchAntigravity(
@@ -632,30 +613,50 @@ export class AgentDispatcher {
     item?: SonarDetailItem,
     allItems?: SonarDetailItem[],
   ): Promise<{ ok: boolean; message: string }> {
-    try {
-      let itemsToProcess: SonarDetailItem[] = [];
-      if (allItems && allItems.length > 0) {
-        itemsToProcess = allItems;
-      } else if (item) {
-        itemsToProcess = [item];
-      }
-      const files = await this.collectAntigravityFiles(itemsToProcess);
-
-      await this.sendToAgentPanelFn({
-        message: prompt,
-        files: files.length > 0 ? files : undefined,
-        autoSend: false,
-      });
-
-      vscode.window.showInformationMessage('Dispatched Fix Prompt to Antigravity Chat!');
-      return { ok: true, message: 'Dispatched to Antigravity Chat.' };
-    } catch {
-      // Fallback to command execution if sendToAgentPanel fails
+    let itemsToProcess: SonarDetailItem[] = [];
+    if (allItems && allItems.length > 0) {
+      itemsToProcess = allItems;
+    } else if (item) {
+      itemsToProcess = [item];
     }
 
-    if (await this.tryOpenAntigravityChat(prompt)) {
-      vscode.window.showInformationMessage('Dispatched Fix Prompt to Antigravity Chat!');
-      return { ok: true, message: 'Dispatched to Antigravity Chat.' };
+    // Preserve explicit sendToAgentPanelFn seam (e.g. injected integrations/tests).
+    if (this.hasCustomSendToAgentPanel) {
+      try {
+        const files = await this.collectAntigravityFiles(itemsToProcess);
+        const result = await this.sendToAgentPanelFn({
+          message: prompt,
+          files: files.length > 0 ? files : undefined,
+          autoSend: false,
+        });
+        if (result !== false) {
+          vscode.window.showInformationMessage('Dispatched Fix Prompt to Antigravity Chat!');
+          return { ok: true, message: 'Dispatched to Antigravity Chat.' };
+        }
+      } catch (err) {
+        Logger.warn(
+          `[AgentDispatcher] sendToAgentPanelFn failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    // Antigravity 1.14.0's internal sendToAgentPanel/sendPromptToAgentPanel APIs
+    // resolve silently without attaching the prompt to chat. Attach the active file
+    // when available, focus the panel, and try antigravity.addContext(prompt) which
+    // was previously shadowed by sendToAgentPanel returning early.
+    const fileAttached = await this.tryAttachActiveFileToAntigravity(Boolean(item?.filePath));
+
+    let contextAdded = false;
+    try {
+      const ctxResult = await this.executeCommandFn('antigravity.addContext', prompt);
+      contextAdded = true;
+      Logger.info(
+        `[AgentDispatcher] antigravity.addContext resolved (result=${ctxResult === undefined ? 'undefined' : JSON.stringify(ctxResult)}).`,
+      );
+    } catch (err) {
+      Logger.warn(
+        `[AgentDispatcher] antigravity.addContext failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     const antigravityViewCommands = [
@@ -669,15 +670,47 @@ export class AgentDispatcher {
     for (const cmd of antigravityViewCommands) {
       try {
         await this.executeCommandFn(cmd);
+        Logger.info(`[AgentDispatcher] Opened Antigravity view via "${cmd}".`);
+        if (fileAttached && contextAdded) {
+          vscode.window.showInformationMessage(
+            'File & Fix Prompt sent to Antigravity Chat! (Also copied to clipboard.)',
+          );
+          return {
+            ok: true,
+            message: 'File attached to Antigravity Chat and prompt ready in clipboard.',
+          };
+        }
+        if (fileAttached) {
+          vscode.window.showInformationMessage(
+            'File attached to Antigravity Chat & Fix Prompt copied to clipboard! Press Cmd+V / Ctrl+V to paste.',
+          );
+          return {
+            ok: true,
+            message: 'File attached to Antigravity Chat and prompt ready in clipboard.',
+          };
+        }
         vscode.window.showInformationMessage(
           'Antigravity Chat opened & prompt copied to clipboard! Press Cmd+V / Ctrl+V to paste.',
         );
         return { ok: true, message: 'Chat opened and prompt ready in clipboard.' };
-      } catch {
-        // continue trying next command
+      } catch (err) {
+        Logger.debug(
+          `[AgentDispatcher] View command "${cmd}" failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
 
+    if (fileAttached) {
+      vscode.window.showInformationMessage(
+        'File attached to Antigravity Chat & Fix Prompt copied to clipboard! Press Cmd+V / Ctrl+V to paste.',
+      );
+      return {
+        ok: true,
+        message: 'File attached to Antigravity Chat and prompt ready in clipboard.',
+      };
+    }
+
+    Logger.warn('[AgentDispatcher] All Antigravity commands failed; clipboard fallback only.');
     vscode.window.showInformationMessage(
       'Fix Prompt copied to clipboard for Antigravity Agent! Paste it into your agent chat.',
     );

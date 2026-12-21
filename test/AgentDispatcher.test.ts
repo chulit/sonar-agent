@@ -388,33 +388,36 @@ describe('AgentDispatcher - Interactive Dispatching', () => {
     expect(res.message).toBe('Prompt ready in clipboard for Codex Agent.');
   });
 
-  it('should dispatch directly to Antigravity chat when chat open command succeeds', async () => {
-    const executedCommands: { cmd: string; args?: unknown }[] = [];
+  it('should attach active file via antigravity.addFileToChat, focus panel, and keep prompt in clipboard', async () => {
+    const executedCommands: string[] = [];
+    const clipboardWriteFn = vi.fn().mockResolvedValue(undefined);
     const openFileAtLine = vi.fn().mockResolvedValue(true);
     const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
 
     const dispatcher = new AgentDispatcher({
       fileNavigator: mockNavigator,
+      clipboardWriteFn,
       isExtensionInstalledFn: () => false,
       isAntigravityEnvFn: () => true,
-      executeCommandFn: async (cmd, args) => {
-        if (cmd === 'antigravity.addContext') {
-          throw new Error('Not available in standalone IDE');
-        }
-        executedCommands.push({ cmd, args });
+      executeCommandFn: async (cmd) => {
+        executedCommands.push(cmd);
         return undefined;
       },
     });
 
     const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
     expect(res.ok).toBe(true);
-    expect(res.message).toBe('Dispatched to Antigravity Chat.');
-    expect(executedCommands[0].cmd).toBe('antigravity.prioritized.chat.open');
-    expect(executedCommands[0].args).toEqual({ query: 'prompt content' });
+    expect(res.message).toBe('File attached to Antigravity Chat and prompt ready in clipboard.');
+    expect(executedCommands).toEqual([
+      'antigravity.addFileToChat',
+      'antigravity.addContext',
+      'antigravity.panel.focus',
+    ]);
+    expect(clipboardWriteFn).toHaveBeenCalledWith('prompt content');
     expect(openFileAtLine).toHaveBeenCalledWith('src/App.vue', 42);
   });
 
-  it('should open Antigravity chat view if direct query command throws', async () => {
+  it('should open Antigravity chat view with clipboard fallback if addFileToChat fails', async () => {
     const executedCommands: string[] = [];
     const openFileAtLine = vi.fn().mockResolvedValue(true);
     const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
@@ -464,34 +467,7 @@ describe('AgentDispatcher - Interactive Dispatching', () => {
     expect(executedCommands).toContain('google-antigravity.openChatView');
   });
 
-  it('should dispatch to antigravity.addContext and focus panel in regular VS Code without invoking workbench.action.chat.open', async () => {
-    const executedCommands: { cmd: string; args?: unknown }[] = [];
-    const openFileAtLine = vi.fn().mockResolvedValue(true);
-    const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
-
-    const dispatcher = new AgentDispatcher({
-      fileNavigator: mockNavigator,
-      isExtensionInstalledFn: (id) => id === 'google.google-antigravity' || id === 'github.copilot',
-      isAntigravityEnvFn: () => false,
-      executeCommandFn: async (cmd, ...args) => {
-        executedCommands.push({ cmd, args: args.length > 0 ? args[0] : undefined });
-        return undefined;
-      },
-    });
-
-    const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
-    expect(res.ok).toBe(true);
-    expect(res.message).toBe('Dispatched to Antigravity Chat.');
-    expect(
-      executedCommands.some(
-        (c) => c.cmd === 'antigravity.addContext' && c.args === 'prompt content',
-      ),
-    ).toBe(true);
-    expect(executedCommands.some((c) => c.cmd === 'antigravity.panel.focus')).toBe(true);
-    expect(executedCommands.some((c) => c.cmd === 'workbench.action.chat.open')).toBe(false);
-  });
-
-  it('should not invoke workbench.action.chat.open when antigravity.addContext fails in regular VS Code, but instead focus view and copy to clipboard', async () => {
+  it('should never invoke workbench.action.chat.open when dispatching to Antigravity in regular VS Code', async () => {
     const executedCommands: string[] = [];
     const openFileAtLine = vi.fn().mockResolvedValue(true);
     const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
@@ -502,21 +478,34 @@ describe('AgentDispatcher - Interactive Dispatching', () => {
       isAntigravityEnvFn: () => false,
       executeCommandFn: async (cmd) => {
         executedCommands.push(cmd);
-        if (cmd === 'antigravity.panel.focus') {
-          return undefined;
-        }
-        if (cmd === 'antigravity.addContext') {
-          throw new Error('Command failed');
-        }
         return undefined;
       },
     });
 
     const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
     expect(res.ok).toBe(true);
-    expect(res.message).toBe('Chat opened and prompt ready in clipboard.');
+    expect(res.message).toBe('File attached to Antigravity Chat and prompt ready in clipboard.');
+    expect(executedCommands).toContain('antigravity.addFileToChat');
     expect(executedCommands).toContain('antigravity.panel.focus');
     expect(executedCommands).not.toContain('workbench.action.chat.open');
+  });
+
+  it('should fall back to clipboard-only message when all Antigravity commands fail', async () => {
+    const openFileAtLine = vi.fn().mockResolvedValue(true);
+    const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
+
+    const dispatcher = new AgentDispatcher({
+      fileNavigator: mockNavigator,
+      isExtensionInstalledFn: (id) => id === 'google.google-antigravity',
+      isAntigravityEnvFn: () => false,
+      executeCommandFn: async () => {
+        throw new Error('Command failed');
+      },
+    });
+
+    const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe('Prompt ready in clipboard for Antigravity Agent.');
   });
 
   it('should call sendToAgentPanelFn directly with file mentions and prompt when available', async () => {
