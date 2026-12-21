@@ -538,6 +538,115 @@ describe('AgentDispatcher - Interactive Dispatching', () => {
     expect(opts.files[0].startLine).toBe(41); // 0-indexed line 42
     expect(opts.files[0].endLine).toBe(41);
   });
+
+  it('should skip antigravity.addFileToChat when no item is provided', async () => {
+    const executedCommands: string[] = [];
+    const dispatcher = new AgentDispatcher({
+      isExtensionInstalledFn: () => false,
+      isAntigravityEnvFn: () => true,
+      executeCommandFn: async (cmd) => {
+        executedCommands.push(cmd);
+        return { attached: true };
+      },
+    });
+
+    const res = await dispatcher.dispatch('prompt content', 'antigravity');
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe('Chat opened and prompt ready in clipboard.');
+    expect(executedCommands).not.toContain('antigravity.addFileToChat');
+    expect(executedCommands).toContain('antigravity.addContext');
+    expect(executedCommands).toContain('antigravity.panel.focus');
+  });
+
+  it('should pass allItems files to sendToAgentPanelFn and fall back to commands when it throws', async () => {
+    const executedCommands: string[] = [];
+    const openFileAtLine = vi.fn().mockResolvedValue(true);
+    const resolveFilePath = vi.fn().mockResolvedValue('/abs/path/src/App.vue');
+    const mockNavigator = { openFileAtLine, resolveFilePath } as unknown as FileNavigator;
+    const sendToAgentPanelFn = vi.fn().mockRejectedValue(new Error('panel unavailable'));
+
+    const dispatcher = new AgentDispatcher({
+      fileNavigator: mockNavigator,
+      isExtensionInstalledFn: () => false,
+      isAntigravityEnvFn: () => true,
+      sendToAgentPanelFn,
+      executeCommandFn: async (cmd) => {
+        executedCommands.push(cmd);
+        if (cmd === 'antigravity.addContext') {
+          throw 'context unavailable';
+        }
+        return undefined;
+      },
+    });
+
+    const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem, [
+      sampleItem,
+    ]);
+    expect(sendToAgentPanelFn).toHaveBeenCalledTimes(1);
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe('File attached to Antigravity Chat and prompt ready in clipboard.');
+    expect(executedCommands).toContain('antigravity.addFileToChat');
+    expect(executedCommands).toContain('antigravity.panel.focus');
+  });
+
+  it('should fall back when sendToAgentPanelFn returns false', async () => {
+    const executedCommands: string[] = [];
+    const dispatcher = new AgentDispatcher({
+      isExtensionInstalledFn: () => false,
+      isAntigravityEnvFn: () => true,
+      sendToAgentPanelFn: async () => false,
+      executeCommandFn: async (cmd) => {
+        executedCommands.push(cmd);
+        return undefined;
+      },
+    });
+
+    const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
+    expect(res.ok).toBe(true);
+    expect(executedCommands).toContain('antigravity.panel.focus');
+  });
+
+  it('should return file-attached message when addFileToChat succeeds even if all view commands fail', async () => {
+    const openFileAtLine = vi.fn().mockResolvedValue(true);
+    const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
+
+    const dispatcher = new AgentDispatcher({
+      fileNavigator: mockNavigator,
+      isExtensionInstalledFn: () => false,
+      isAntigravityEnvFn: () => true,
+      executeCommandFn: async (cmd) => {
+        if (cmd === 'antigravity.addFileToChat') {
+          return undefined;
+        }
+        throw 'command failed';
+      },
+    });
+
+    const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe('File attached to Antigravity Chat and prompt ready in clipboard.');
+  });
+
+  it('should handle non-Error thrown by antigravity.addFileToChat gracefully', async () => {
+    const openFileAtLine = vi.fn().mockResolvedValue(true);
+    const mockNavigator = { openFileAtLine } as unknown as FileNavigator;
+
+    const dispatcher = new AgentDispatcher({
+      fileNavigator: mockNavigator,
+      isExtensionInstalledFn: () => false,
+      isAntigravityEnvFn: () => true,
+      executeCommandFn: async (cmd) => {
+        if (cmd === 'antigravity.addFileToChat') {
+          throw 'addFileToChat failed';
+        }
+        return undefined;
+      },
+    });
+
+    const res = await dispatcher.dispatch('prompt content', 'antigravity', sampleItem);
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe('Chat opened and prompt ready in clipboard.');
+  });
 });
 
 describe('AgentDispatcher - Deep Dispatch Seam', () => {

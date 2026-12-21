@@ -249,4 +249,41 @@ describe('SonarStatusBar', () => {
     statusBar.dispose();
     expect(mockItem.dispose).toHaveBeenCalled();
   });
+
+  it('displays warning states, warnThreshold, and missing threshold cleanly', () => {
+    statusBar.update({
+      projectKey: 'my-project',
+      isDemoMode: true,
+      qualityGate: { status: 'WARN', conditions: [] },
+    });
+    expect(mockItem.text).toBe('$(beaker) Sonar: Demo (Warning)');
+
+    statusBar.update({
+      projectKey: 'my-project',
+      qualityGate: {
+        status: 'WARN',
+        conditions: [
+          {
+            metricKey: 'coverage',
+            status: 'WARN',
+            comparator: 'LT',
+            actualValue: '79.0',
+            warnThreshold: '80.0',
+          },
+          {
+            metricKey: 'bugs',
+            status: 'OK',
+            comparator: 'GT',
+            actualValue: '0',
+          },
+        ],
+      },
+    });
+    expect(mockItem.text).toBe('$(warning) Sonar: Warning');
+    const tooltip = (mockItem.tooltip as vscode.MarkdownString).value;
+    expect(tooltip).toContain('Quality Gate: Warning');
+    expect(tooltip).toContain('🟡');
+    expect(tooltip).toContain('LT 80.0');
+    expect(tooltip).toContain('| - |');
+  });
 });

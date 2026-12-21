@@ -83,10 +83,13 @@ describe('Logger module', () => {
     Logger.dispose();
     expect(mockChannel.dispose).toHaveBeenCalled();
 
-    // After dispose, calling info/warn/error/debug should re-initialize automatically
+    // After dispose, each logging method should auto-initialize when channel is unset
     Logger.info('Auto initialized');
+    Logger.dispose();
     Logger.warn('Auto warned');
+    Logger.dispose();
     Logger.debug('Auto debugged');
+    Logger.dispose();
     Logger.error('Auto error');
   });
 });

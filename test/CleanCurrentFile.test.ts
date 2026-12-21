@@ -145,6 +145,53 @@ describe('FileIssueAggregator & Clean Current File', () => {
 
       expect(results).toHaveLength(0);
     });
+
+    it('handles object/missing diagnostic codes, all severities, string/document inputs, and thrown getDiagnosticsFn', () => {
+      const makeDiag = (
+        severity: vscode.DiagnosticSeverity | undefined,
+        code: vscode.Diagnostic['code'],
+        msg: string,
+      ) =>
+        ({
+          range: new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1)),
+          message: msg,
+          severity,
+          source: 'sonar',
+          code,
+        }) as unknown as vscode.Diagnostic;
+
+      const aggregator = new FileIssueAggregator({
+        getCachedIssuesFn: () => [],
+        getDiagnosticsFn: () => [
+          makeDiag(
+            vscode.DiagnosticSeverity.Warning,
+            { value: 'ts:S1', target: vscode.Uri.file('/x') },
+            'warn',
+          ),
+          makeDiag(vscode.DiagnosticSeverity.Information, undefined, 'info'),
+          makeDiag(vscode.DiagnosticSeverity.Hint, 'ts:S2', 'hint'),
+          makeDiag(undefined, 'ts:S3', 'default'),
+        ],
+        asRelativePathFn: () => 'src/sample.ts',
+      });
+
+      const fromString = aggregator.aggregateIssuesForDocument('/workspace/src/sample.ts');
+      expect(fromString.map((i) => i.severity)).toEqual(['MAJOR', 'MINOR', 'INFO', 'MAJOR']);
+      expect(fromString[0].ruleKey).toBe('ts:S1');
+      expect(fromString[1].ruleKey).toBe('sonarlint:unknown');
+
+      const docLike = { uri: vscode.Uri.file('/workspace/src/sample.ts') } as vscode.TextDocument;
+      expect(aggregator.aggregateIssuesForDocument(docLike)).toHaveLength(4);
+
+      const throwingAgg = new FileIssueAggregator({
+        getCachedIssuesFn: () => [],
+        getDiagnosticsFn: () => {
+          throw new Error('diagnostics unavailable');
+        },
+        asRelativePathFn: () => 'src/sample.ts',
+      });
+      expect(throwingAgg.aggregateIssuesForDocument('/workspace/src/sample.ts')).toEqual([]);
+    });
   });
 
   describe('SonarOverviewViewProvider.cleanCurrentFile', () => {
